@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="uz"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>TOSHKENT TAXI 3D</title>
+<style>
+:root{--n:#10243a;--y:#ffc61a;--t:#27b3b0;--w:#fff}
+*{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-user-select:none}
+html,body{height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--w);touch-action:none;background:var(--n)}
+canvas#g{display:block}
+.p{position:fixed;background:#10243acc;border-radius:12px;padding:8px 12px;border-bottom:3px solid var(--t)}
+#info{left:8px;top:8px;font-size:14px;line-height:1.5}
+#task{left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);font-size:14px;text-align:center;white-space:nowrap}
+#spd{left:50%;bottom:8px;transform:translateX(-50%);text-align:center;min-width:90px}
+#spd b{font-size:30px;color:var(--y)}
+#map{position:fixed;right:8px;top:8px;width:130px;height:130px;border-radius:12px;border:2px solid var(--y)}
+#map.big{width:min(90vw,80vh);height:min(90vw,80vh);right:50%;top:50%;transform:translate(50%,-50%);z-index:2}
+#top{position:fixed;right:8px;top:146px;display:flex;gap:6px}
+button{font:600 16px system-ui;border:0;border-radius:12px;background:#10243acc;color:var(--w);padding:10px 14px}
+.c{position:fixed;width:66px;height:66px;font-size:22px;padding:0;touch-action:none;bottom:calc(14px + env(safe-area-inset-bottom))}
+.c.on{background:var(--y);color:var(--n)}
+#menu{position:fixed;inset:0;z-index:3;background:#10243aee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px}
+#menu h1{font-size:clamp(30px,8vw,64px);font-weight:900;font-style:italic;color:var(--y);border-bottom:8px double var(--t);text-align:center}
+#menu button{width:min(320px,90%);background:#fff2}
+#menu #start{background:var(--y);color:var(--n)}
+#hist{max-height:25vh;overflow:auto;font-size:13px;text-align:center;touch-action:pan-y}
+.hide{display:none!important}
+</style></head><body>
+<div id="info" class="p"></div>
+<canvas id="map" width="320" height="320"></canvas>
+<div id="top"><button id="cam">Kamera</button><button id="pause">Pauza</button></div>
+<div id="task" class="p"></div>
+<div id="spd" class="p"><b id="kmh">0</b> km/soat</div>
+<button class="c" data-k="KeyA" style="left:10px">◀</button>
+<button class="c" data-k="KeyD" style="left:84px">▶</button>
+<button class="c" data-k="KeyW" style="right:10px">Gaz</button>
+<button class="c" data-k="KeyS" style="right:84px">Tormoz</button>
+<button class="c" data-k="Space" style="right:10px;margin-bottom:76px">Drift</button>
+<button class="c" data-k="ShiftLeft" style="right:84px;margin-bottom:76px">Nitro</button>
+<div id="menu"><h1>TOSHKENT TAXI 3D</h1><p>Muallif: SAIDJON</p>
+<button id="start">O‘yinni boshlash</button><button id="q"></button><button id="hb">Buyurtmalar tarixi</button><div id="hist" class="hide"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('menu').textContent='Three.js yuklanmadi. Internetni tekshirib, sahifani yangilang.';throw new Error('THREE');}
+const T=THREE,R=Math.random,KEY='tt3d';
+let save={money:20000,rating:5,fuel:100,q:1,hist:[]};
+try{Object.assign(save,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(save))}catch(e){}};
+
+const ren=new T.WebGLRenderer({antialias:save.q>0,powerPreference:'high-performance'});
+ren.domElement.id='g';document.body.prepend(ren.domElement);
+ren.shadowMap.enabled=true;
+const scene=new T.Scene();scene.background=new T.Color();scene.fog=new T.Fog(0,60,300);
+const camera=new T.PerspectiveCamera(65,1,.2,900);
+const hemi=new T.HemisphereLight(0xcfe6ff,0x6b5a45,.7),sun=new T.DirectionalLight(0xffffff,1);
+Object.assign(sun.shadow.camera,{left:-50,right:50,top:50,bottom:-50,far:250});
+sun.shadow.mapSize.set(1024,1024);scene.add(hemi,sun,sun.target);
+
+const mat=(c,o={})=>new T.MeshStandardMaterial(Object.assign({color:c,roughness:.7},o));
+const box=(w,h,d,m,x,y,z,p=scene)=>{const b=new T.Mesh(new T.BoxGeometry(w,h,d),m);b.position.set(x,y,z);p.add(b);return b};
+const cyl=(a,b,h,m,x,y,z,p=scene,s=16)=>{const c=new T.Mesh(new T.CylinderGeometry(a,b,h,s),m);c.position.set(x,y,z);p.add(c);return c};
+
+// ---------- Shahar ----------
+const solids=[],road=i=>-240+i*60;
+box(540,1,540,mat(0x3b3f45),0,-.5,0).receiveShadow=true;
+const paveM=mat(0xb8b2a6),grassM=mat(0x4f8a3c),lineM=mat(0xeeeeee);
+const solid=(x,z,w,d)=>solids.push({x,z,w:w/2,d:d/2});
+function texture(lit){const c=document.createElement('canvas');c.width=64;c.height=128;const g=c.getContext('2d');
+ g.fillStyle=lit?'#000':'#e8e2d6';g.fillRect(0,0,64,128);
+ for(let y=6;y<122;y+=14)for(let x=6;x<60;x+=14){g.fillStyle=lit?(R()<.45?'#ffd480':'#000'):'#3f6076';g.fillRect(x,y,9,9)}
+ return new T.CanvasTexture(c)}
+const bM=mat(0xffffff,{map:texture(false),emissiveMap:texture(true),emissive:0xffffff});
+const builds=[],trees=[];
+for(let i=0;i<8;i++)for(let j=0;j<8;j++){
+ const x=road(i)+30,z=road(j)+30,square=i===4&&j===3,park=(i*3+j*5)%9===2,gas=i===2&&j===4;
+ box(46,.1,46,park?grassM:paveM,x,.03,z).receiveShadow=true;
+ if(square){ // Mustaqillik maydoniga o‘xshash ark va globus
+  const wm=mat(0xf4f1e8),gm=mat(0xd9a520,{metalness:.7,roughness:.3});
+  for(let k=-3;k<=3;k++)if(k){cyl(.7,.8,11,wm,x+k*5,5.5,z);solid(x+k*5,z,1.6,1.6)}
+  box(33,2,3,wm,x,12,z);const s=new T.Mesh(new T.SphereGeometry(3,20,14),gm);s.position.set(x,16,z);scene.add(s);
+ }else if(gas){
+  box(20,.6,14,mat(0x27b3b0),x,6,z);for(const a of[-8,8])cyl(.3,.3,6,lineM,x+a,3,z);
+  for(const a of[-4,4]){box(1,2,1,mat(0xffc61a),x+a,1,z);solid(x+a,z,1,1)}
+ }else if(park){for(let k=0;k<14;k++)trees.push([x-20+R()*40,z-20+R()*40])}
+ else{for(const a of[-10,10])for(const b of[-10,10]){
+   const tall=i>4&&j>4,w=12+R()*5,d=12+R()*5,h=tall?30+R()*35:8+R()*18;
+   builds.push([x+a,z+b,w,h,d,tall?0x9fd4ea:[0xffffff,0xf1d3a6,0xd9b8a0,0xcfd8c8][R()*4|0]]);solid(x+a,z+b,w,d)}
+  for(let k=-18;k<=18;k+=12)trees.push([x+k,z+22])}
+}
+function inst(geo,m,list,set){const n=new T.InstancedMesh(geo,m,list.length),o=new T.Object3D();
+ list.forEach((e,i)=>{o.position.set(0,0,0);o.scale.set(1,1,1);set(o,e,i,n);o.updateMatrix();n.setMatrixAt(i,o.matrix)});
+ n.frustumCulled=false;scene.add(n);return n}
+const unit=new T.BoxGeometry(1,1,1);unit.translate(0,.5,0);
+inst(unit,bM,builds,(o,b,i,n)=>{o.position.set(b[0],0,b[1]);o.scale.set(b[2],b[3],b[4]);n.setColorAt(i,new T.Color(b[5]))}).castShadow=true;
+inst(new T.CylinderGeometry(.25,.35,2,6),mat(0x6b4a2b),trees,(o,t)=>o.position.set(t[0],1,t[1]));
+inst(new T.IcosahedronGeometry(1.8,0),mat(0x3f7d34),trees,(o,t)=>o.position.set(t[0],3,t[1])).castShadow=true;
+trees.forEach(t=>solid(t[0],t[1],.8,.8));
+const dashes=[];for(let i=0;i<9;i++)for(let s=-234;s<240;s+=8)if(Math.abs(((s+240)%60)-30)<22){dashes.push([road(i),s,0]);dashes.push([s,road(i),1])}
+inst(new T.BoxGeometry(.25,.02,3),lineM,dashes,(o,d)=>{o.position.set(d[0],.02,d[1]);o.rotation.set(0,d[2]*Math.PI/2,0)});
+
+// ---------- Avtomobil ----------
+function shape(pts,w,m,p){const s=new T.Shape();pts.forEach((v,i)=>i?s.lineTo(v[0],v[1]):s.moveTo(v[0],v[1]));
+ const g=new T.ExtrudeGeometry(s,{depth:w,bevelSize:.08,bevelThickness:.08,bevelSegments:2});
+ g.rotateY(-Math.PI/2);g.translate(w/2,0,0);const e=new T.Mesh(g,m);e.castShadow=true;p.add(e);return e}
+const tyre=mat(0x111111),rim=mat(0xd8dde3,{metalness:.9,roughness:.25}),glass=mat(0x16242f,{metalness:.8,roughness:.1});
+const headM=mat(0xffffff,{emissive:0xfff2cc}),tailM=mat(0xaa0000,{emissive:0x550000});
+function makeCar(color,detail){
+ const car=new T.Group(),paint=mat(color,{metalness:.55,roughness:.3}),wheels=[],front=[];
+ shape([[-2.4,.42],[-2.42,.95],[-1.7,1.08],[1.05,1.02],[2.3,.78],[2.45,.42],[1.9,.3],[-1.9,.3]],1.78,paint,car);
+ shape([[-1.65,1.08],[-.95,1.52],[.3,1.54],[1.25,1.02]],1.56,glass,car);
+ shape([[-1.05,1.5],[-.8,1.6],[.2,1.6],[.45,1.5]],1.5,paint,car);
+ for(const x of[-.92,.92])for(const z of[-1.5,1.55]){
+  const piv=new T.Group(),spin=new T.Group();piv.position.set(x,.39,z);piv.add(spin);car.add(piv);
+  cyl(.39,.39,.28,tyre,0,0,0,spin,detail?22:10).rotation.z=Math.PI/2;
+  cyl(.25,.25,.3,detail?tyre:rim,0,0,0,spin,12).rotation.z=Math.PI/2;
+  if(detail)for(let k=0;k<5;k++)box(.32,.48,.06,rim,0,0,0,spin).rotation.x=k*Math.PI/5;
+  wheels.push(spin);if(z>0)front.push(piv)}
+ for(const x of[-.62,.62]){box(.45,.14,.08,headM,x,.72,2.47,car);box(.5,.16,.08,tailM,x,.86,-2.5,car)}
+ if(detail){box(.8,.28,.06,tyre,0,.62,2.52,car);box(.85,.04,.08,rim,0,.66,2.53,car);box(1.2,.04,.06,rim,0,.82,-2.52,car);
+  for(const x of[-1,1])box(.22,.14,.3,paint,x,1.12,.95,car);
+  box(.6,.22,.3,mat(0xffc61a,{emissive:0x664d00}),0,1.74,-.25,car)}
+ scene.add(car);return{g:car,wheels,front}}
+const me=makeCar(0xf5f6f8,true);
+const lamp=new T.SpotLight(0xfff0cc,0,60,.55,.5);lamp.position.set(0,1,2.3);lamp.target.position.set(0,0,15);me.g.add(lamp,lamp.target);
+
+const traffic=[];
+for(let i=0;i<14;i++){const c=makeCar([0xc0392b,0x2d6cdf,0x222222,0x9aa3ad,0x27b3b0][i%5],false);
+ traffic.push(Object.assign(c,{axis:i%2,line:road(1+(i*3)%7),dir:i%4<2?1:-1,s:-220+i*31,v:8+R()*5}))}
+
+// ---------- Taksi ----------
+const marker=new T.Mesh(new T.CylinderGeometry(3,3,12,20,1,true),new T.MeshBasicMaterial({color:0xffc61a,transparent:true,opacity:.45,side:T.DoubleSide,depthWrite:false}));scene.add(marker);
+const names=['Aziza','Bekzod','Dilnoza','Jasur','Madina','Sardor'];
+const car={x:-3.5,z:10,h:0,vx:0,vz:0,nitro:100};
+let order;
+function point(){const l=road(1+(R()*7|0))+(R()<.5?-4:4),s=road(R()*8|0)+15+R()*30;return R()<.5?{x:l,z:s}:{x:s,z:l}}
+function far(a){let p;do p=point();while(Math.hypot(p.x-a.x,p.z-a.z)<120);return p}
+function newOrder(){order={name:names[R()*6|0],from:point(),on:false,t:0};order.to=far(order.from);marker.position.set(order.from.x,6,order.from.z);marker.material.color.set(0xffc61a)}
+newOrder();
+function taxi(dt,speed){
+ const p=order.on?order.to:order.from,d=Math.hypot(car.x-p.x,car.z-p.z);
+ if(order.on)order.t-=dt;
+ if(d<5&&speed<2){
+  if(!order.on){order.on=true;order.len=Math.hypot(order.to.x-p.x,order.to.z-p.z);order.t=order.len/7+20;marker.position.set(order.to.x,6,order.to.z);marker.material.color.set(0x27e07a)}
+  else{const ok=order.t>0,pay=Math.round((5000+order.len*60)*(ok?1.2:.7)/100)*100;
+   save.money+=pay;save.rating=Math.max(1,Math.min(5,save.rating+(ok?.1:-.3)));
+   save.hist.unshift(`${order.name}: ${pay} so‘m, ${ok?'vaqtida':'kechikdi'}`);save.hist.length=Math.min(save.hist.length,20);store();newOrder()}}
+ $('task').textContent=order.on?`Manzilga olib boring: ${d|0} m, ${order.t>0?Math.ceil(order.t)+' s':'kechikyapsiz'}`:`${order.name} kutmoqda: ${d|0} m (yonida to‘xtang)`;
+}
+
+// ---------- Boshqaruv ----------
+const keys={};let paused=true,first=false,day=.2,last=0,hud=0;
+addEventListener('keydown',e=>{if(/Space|Arrow/.test(e.code))e.preventDefault();keys[e.code]=true;if(e.repeat)return;
+ if(e.code==='KeyC')first=!first;if(e.code==='KeyM')$('map').classList.toggle('big');if(e.code==='Escape')pause(!paused)});
+addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelectorAll('.c').forEach(b=>{const set=v=>e=>{e.preventDefault();keys[b.dataset.k]=v;b.classList.toggle('on',v)};
+ b.onpointerdown=set(true);b.onpointerup=b.onpointercancel=b.onpointerleave=set(false);b.oncontextmenu=e=>e.preventDefault()});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+function pause(v){paused=v;$('menu').classList.toggle('hide',!v);$('start').textContent='Davom etish';store()}
+$('start').onclick=()=>{pause(false);$('start').blur()};
+$('pause').onclick=()=>{pause(true);$('pause').blur()};
+$('cam').onclick=()=>{first=!first;$('cam').blur()};
+$('map').onclick=()=>$('map').classList.toggle('big');
+$('hb').onclick=()=>{$('hist').innerHTML=save.hist.join('<br>')||'Hali buyurtma bajarilmagan';$('hist').classList.toggle('hide')};
+function quality(){const q=save.q;$('q').textContent='Sozlamalar, grafika: '+['Past','O‘rta','Yuqori'][q];
+ ren.setPixelRatio(Math.min(devicePixelRatio,[.7,1,1.5][q]));ren.setSize(innerWidth,innerHeight);
+ sun.castShadow=q>0;scene.fog.far=[200,320,460][q];camera.far=scene.fog.far+20;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+$('q').onclick=()=>{save.q=(save.q+1)%3;quality();store()};
+addEventListener('resize',quality);quality();
+
+// ---------- Fizika ----------
+function drive(dt){
+ const k=(a,b)=>keys[a]||keys[b]?1:0;
+ const gas=k('KeyW','ArrowUp'),brake=k('KeyS','ArrowDown'),steer=k('KeyA','ArrowLeft')-k('KeyD','ArrowRight'),drift=keys.Space;
+ let fx=Math.sin(car.h),fz=Math.cos(car.h),f=car.vx*fx+car.vz*fz,side=-car.vx*fz+car.vz*fx;
+ const nitro=(keys.ShiftLeft||keys.ShiftRight)&&gas&&car.nitro>0&&save.fuel>0;
+ car.nitro=Math.max(0,Math.min(100,car.nitro+dt*(nitro?-30:8)));
+ if(gas&&save.fuel>0)f+=(nitro?26:13)*dt;
+ if(brake)f-=(f>.5?28:8)*dt;
+ f*=1-(drift?.9:.25)*dt;f=Math.max(-10,Math.min(f,nitro?62:45));
+ if(!gas&&!brake&&Math.abs(f)<.3)f=0;
+ side*=Math.exp(-(drift?1.2:9)*dt);
+ car.h+=steer*dt*(drift?2.7:1.9)*Math.max(-1,Math.min(1,f/9))/(1+Math.abs(f)/55);
+ car.vx=fx*f-fz*side;car.vz=fz*f+fx*side;car.x+=car.vx*dt;car.z+=car.vz*dt;
+ const hit=(nx,nz,push)=>{car.x+=nx*push;car.z+=nz*push;const v=car.vx*nx+car.vz*nz;if(v<0){car.vx-=1.3*v*nx;car.vz-=1.3*v*nz}};
+ // mashina ikki doira (old va orqa) sifatida tekshiriladi
+ for(const o of[-1.4,1.4]){const px=car.x+Math.sin(car.h)*o,pz=car.z+Math.cos(car.h)*o;
+  for(const s of solids){const dx=px-Math.max(s.x-s.w,Math.min(px,s.x+s.w)),dz=pz-Math.max(s.z-s.d,Math.min(pz,s.z+s.d)),d=Math.hypot(dx,dz);
+   if(d<1.1&&d>0)hit(dx/d,dz/d,1.1-d)}
+  for(const t of traffic){const dx=px-t.g.position.x,dz=pz-t.g.position.z,d=Math.hypot(dx,dz);if(d<2.4&&d>0)hit(dx/d,dz/d,2.4-d)}}
+ car.x=Math.max(-255,Math.min(255,car.x));car.z=Math.max(-255,Math.min(255,car.z));
+ save.fuel=Math.max(0,save.fuel-dt*(gas?(nitro?.9:.35):.02));
+ const speed=Math.hypot(car.vx,car.vz);
+ // zapravka: to‘xtab turganda quyiladi (1% = 100 so‘m)
+ if(Math.hypot(car.x-road(2)-30,car.z-road(4)-30)<18&&speed<1&&save.fuel<100){const a=Math.min(100-save.fuel,dt*20,save.money/100);save.fuel+=a;save.money-=a*100}
+ if(save.fuel<=0&&speed<1&&save.money<1000){save.fuel=25;save.rating=Math.max(1,save.rating-.5)} // yordam
+ me.g.position.set(car.x,0,car.z);me.g.rotation.y=car.h;
+ me.wheels.forEach(w=>w.rotation.x+=f*dt/.39);me.front.forEach(w=>w.rotation.y=steer*.45);
+ tailM.emissive.setHex(brake?0xff0000:0x550000);
+ return speed}
+function moveTraffic(dt){for(const t of traffic){
+ const h=t.axis?(t.dir>0?Math.PI/2:-Math.PI/2):(t.dir>0?0:Math.PI);
+ const x=t.axis?t.s:t.line-Math.cos(h)*3.5,z=t.axis?t.line+Math.sin(h)*3.5:t.s;
+ const ahead=(car.x-x)*Math.sin(h)+(car.z-z)*Math.cos(h),off=Math.abs((car.x-x)*Math.cos(h)-(car.z-z)*Math.sin(h));
+ if(!(ahead>0&&ahead<10&&off<2.5)){t.s+=t.dir*t.v*dt;t.wheels.forEach(w=>w.rotation.x+=t.v*dt/.39)}
+ if(Math.abs(t.s)>245)t.s=-245*t.dir;
+ t.g.position.set(x,0,z);t.g.rotation.y=h}}
+
+// ---------- Xarita ----------
+const mc=$('map').getContext('2d'),mp=(x,z)=>[160-x*.6,160-z*.6];
+function drawMap(){mc.fillStyle='#22344a';mc.fillRect(0,0,320,320);mc.strokeStyle='#8a97a8';mc.lineWidth=6;mc.beginPath();
+ for(let i=0;i<9;i++){const a=160-road(i)*.6;mc.moveTo(a,16);mc.lineTo(a,304);mc.moveTo(16,a);mc.lineTo(304,a)}mc.stroke();
+ const dot=(p,c,r)=>{mc.fillStyle=c;mc.beginPath();mc.arc(...mp(p.x,p.z),r,0,7);mc.fill()};
+ dot({x:road(2)+30,z:road(4)+30},'#27b3b0',8);dot(order.on?order.to:order.from,order.on?'#27e07a':'#ffc61a',11);
+ mc.save();mc.translate(...mp(car.x,car.z));mc.rotate(-car.h);mc.fillStyle='#fff';mc.beginPath();mc.moveTo(0,-14);mc.lineTo(9,10);mc.lineTo(-9,10);mc.fill();mc.restore()}
+
+// ---------- Kun va tun ----------
+const sky=[0x87c5f0,0xf08a4b,0x0a1228].map(c=>new T.Color(c)),want=new T.Vector3();
+function light(dt){day=(day+dt/240)%1;const e=Math.sin(day*Math.PI*2),night=Math.max(0,Math.min(1,.5-e*2));
+ e>.25?scene.background.copy(sky[0]):e>0?scene.background.copy(sky[1]).lerp(sky[0],e*4):scene.background.copy(sky[1]).lerp(sky[2],Math.min(1,-e*3));
+ scene.fog.color.copy(scene.background);sun.intensity=Math.max(.12,Math.min(1,e*2+.3));hemi.intensity=.75-night*.45;
+ sun.position.set(car.x+Math.cos(day*6.283)*80,Math.max(25,e*110),car.z+40);sun.target.position.set(car.x,0,car.z);
+ bM.emissiveIntensity=night;lamp.intensity=night*2.5;headM.emissiveIntensity=.2+night}
+
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000||0);last=now;
+ let speed=Math.hypot(car.vx,car.vz);
+ if(!paused){moveTraffic(dt);speed=drive(dt);taxi(dt,speed);marker.rotation.y+=dt}
+ light(paused?0:dt);
+ const fx=Math.sin(car.h),fz=Math.cos(car.h);
+ if(first){camera.position.set(car.x+fz*.4+fx*.2,1.5,car.z-fx*.4+fz*.2);camera.lookAt(car.x+fx*20+fz*.4,1,car.z+fz*20-fx*.4)}
+ else{want.set(car.x-fx*10,4.5,car.z-fz*10);camera.position.lerp(want,1-Math.exp(-6*(dt||.05)));camera.lookAt(car.x+fx*4,1.2,car.z+fz*4)}
+ if(now-hud>100){hud=now;drawMap();$('kmh').textContent=speed*3.6|0;
+  $('info').innerHTML=`Pul: ${Math.round(save.money).toLocaleString('ru')} so‘m<br>Reyting: ★ ${save.rating.toFixed(1)}<br>Yoqilg‘i: ${Math.ceil(save.fuel)}%<br>Nitro: ${car.nitro|0}%`}
+ ren.render(scene,camera)}
+moveTraffic(0);me.g.position.set(car.x,0,car.z);camera.position.set(car.x,4.5,car.z-10);
+setInterval(store,5000);requestAnimationFrame(frame);
+</script></body></html>
